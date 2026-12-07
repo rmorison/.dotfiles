@@ -60,8 +60,11 @@
 (global-set-key (kbd "C-c u p") 'efs/upgrade-package)
 
 ;; You will most likely need to adjust this font size for your system!
-;; If fonts are missing
-;; sudo apt install fonts-firacode fonts-cantarell
+;; If fonts are missing on Linux (Ubuntu doesn't package the Nerd Font variant):
+;;   sudo apt install fonts-cantarell
+;;   mkdir -p ~/.local/share/fonts/FiraCode && cd ~/.local/share/fonts/FiraCode
+;;   curl -fLO https://github.com/ryanoasis/nerd-fonts/releases/latest/download/FiraCode.tar.xz
+;;   tar xf FiraCode.tar.xz && rm FiraCode.tar.xz && fc-cache -f
 (defvar efs/default-font-size 100)
 (defvar efs/default-variable-font-size 100)
 (defvar efs/default-font-family "FiraCode Nerd Font Mono")
@@ -244,19 +247,23 @@ For 1 standard display (<=1920px): maximize single frame."
 (add-hook 'after-change-major-mode-hook
           #'my/disable-line-numbers-in-some-modes 90)
 
+(defun efs/set-face-font (face family height &rest attrs)
+  "Set FACE to FAMILY at HEIGHT plus ATTRS; on a missing font, warn and keep going."
+  (condition-case err
+      (apply #'set-face-attribute face nil :font family :height height attrs)
+    (error
+     (display-warning 'efs-fonts
+                      (format "Font %S unavailable for `%s' (%s); using fallback"
+                              family face (error-message-string err)))
+     (apply #'set-face-attribute face nil :height height attrs))))
+
 ;; default face
-(set-face-attribute 'default nil
-                    :font efs/default-font-family
-                    :height efs/default-font-size)
+(efs/set-face-font 'default efs/default-font-family efs/default-font-size)
 ;; Set the fixed pitch face
-(set-face-attribute 'fixed-pitch nil
-                    :font efs/fixed-font-family
-                    :height efs/default-font-size)
+(efs/set-face-font 'fixed-pitch efs/fixed-font-family efs/default-font-size)
 ;; Set the variable pitch face
-(set-face-attribute 'variable-pitch nil
-                    :font efs/variable-font-family
-                    :height efs/default-variable-font-size
-                    :weight 'regular)
+(efs/set-face-font 'variable-pitch efs/variable-font-family
+                   efs/default-variable-font-size :weight 'regular)
 
 (setq global-auto-revert-non-file-buffers t  ; Dired, buffer-menu, ...
       auto-revert-verbose nil                ; no message per real change
