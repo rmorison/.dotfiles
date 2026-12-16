@@ -139,6 +139,49 @@
 (setq visible-bell t)
 
 ;; Intelligent frame setup based on display configuration
+(defvar my/frame-min-columns 96
+  "Minimum text columns a tiled startup frame must have.")
+
+(defun my/frames-that-fit (width char-width chrome-w max-frames)
+  "Largest frame count, MAX-FRAMES down to 2, that fits across WIDTH pixels.
+Each frame gets WIDTH/N pixels less CHROME-W of borders and fringes, and must
+hold at least `my/frame-min-columns' columns of CHAR-WIDTH pixels.  Returns 1
+when no count above one qualifies."
+  (let ((n max-frames)
+        (fit nil))
+    (while (and (null fit) (> n 1))
+      (if (>= (/ (- (/ width n) chrome-w) char-width) my/frame-min-columns)
+          (setq fit n)
+        (setq n (1- n))))
+    (or fit 1)))
+
+(defun my/tile-frames (work n)
+  "Tile N frames evenly across WORK, a `workarea' or `geometry' cell.
+The selected frame becomes the leftmost; the others are created."
+  (let* ((x (nth 1 work))
+         (y (nth 2 work))
+         (width (nth 3 work))
+         (height (nth 4 work))
+         (first-frame (selected-frame))
+         (chrome-w (- (frame-outer-width first-frame)
+                      (frame-text-width first-frame)))
+         (chrome-h (- (frame-outer-height first-frame)
+                      (frame-text-height first-frame)))
+         (text-h (- height chrome-h))
+         (frames (list first-frame))
+         (i 0))
+    (dotimes (_ (1- n))
+      (push (make-frame) frames))
+    (dolist (frame (nreverse frames))
+      ;; Each column's edges come from the full width, so the rounding
+      ;; remainder is spread across columns rather than left as a gap.
+      (let ((left (/ (* i width) n))
+            (right (/ (* (1+ i) width) n)))
+        (set-frame-parameter frame 'fullscreen nil)
+        (set-frame-position frame (+ x left) y)
+        (set-frame-size frame (- right left chrome-w) text-h t))
+      (setq i (1+ i)))))
+
 (defvar my/setup-frames-done nil
   "Non-nil if `my/setup-frames' has already run.")
 
@@ -147,8 +190,8 @@
 For 2+ monitors: create one frame per monitor — maximize on the smaller
 display, and size the frame on the larger display to match the smaller
 display's dimensions.
-For 1 wide display (>1920px): create two side-by-side frames.
-For 1 standard display (<=1920px): maximize single frame."
+For 1 display: as many equal side-by-side frames as can each hold
+`my/frame-min-columns' columns, up to 3; otherwise one maximized frame."
   (when (and (display-graphic-p) (not my/setup-frames-done))
     (setq my/setup-frames-done t)
     (let* ((monitors (display-monitor-attributes-list))
@@ -194,30 +237,20 @@ For 1 standard display (<=1920px): maximize single frame."
                             (- target-w chrome-w)
                             (- target-h chrome-h) t))))
 
-       ;; Single wide display: two side-by-side frames
-       ((> (nth 3 (assoc 'geometry (car monitors))) 1920)
+       ;; Single display: as many equal side-by-side frames as fit at
+       ;; `my/frame-min-columns' columns each, up to 3.  One means maximize.
+       (t
         (let* ((work (or (assoc 'workarea (car monitors))
                          (assoc 'geometry (car monitors))))
-               (monitor-x (nth 1 work))
-               (monitor-y (nth 2 work))
-               (monitor-width (nth 3 work))
-               (monitor-height (nth 4 work))
-               (left-frame (selected-frame))
-               (right-frame (make-frame))
-               (chrome-w (- (frame-outer-width left-frame)
-                            (frame-text-width left-frame)))
-               (chrome-h (- (frame-outer-height left-frame)
-                            (frame-text-height left-frame)))
-               (frame-width (- (/ monitor-width 2) chrome-w))
-               (frame-height (- monitor-height chrome-h)))
-          (set-frame-parameter left-frame 'fullscreen nil)
-          (set-frame-position left-frame monitor-x monitor-y)
-          (set-frame-size left-frame frame-width frame-height t)
-          (set-frame-position right-frame (+ monitor-x (/ monitor-width 2)) monitor-y)
-          (set-frame-size right-frame frame-width frame-height t)))
-
-       ;; Single standard display: maximize
-       (t (set-frame-parameter nil 'fullscreen 'maximized))))))
+               (frame (selected-frame))
+               (n (my/frames-that-fit
+                   (nth 3 work)
+                   (frame-char-width frame)
+                   (- (frame-outer-width frame) (frame-text-width frame))
+                   3)))
+          (if (= n 1)
+              (set-frame-parameter frame 'fullscreen 'maximized)
+            (my/tile-frames work n))))))))
 
 ;; Apply frame setup after initialization
 (add-hook 'after-init-hook #'my/setup-frames)
@@ -751,7 +784,7 @@ they cannot abort the rest of `emacs-startup-hook'."
                 ;; Force cursor visible when switching to a vterm buffer
                 (setq-local cursor-type t)
                 (internal-show-cursor window t)
-                (when-let ((proc (get-buffer-process (current-buffer))))
+                (when-let* ((proc (get-buffer-process (current-buffer))))
                   (when (process-live-p proc)
                     (vterm--invalidate)
                     (when (and (string-match-p "\\*claude:" (buffer-name))
@@ -1003,7 +1036,7 @@ rather than stacked."
     (set-face-attribute (car face) nil :font "Cantarell" :weight 'regular :height (cdr face)))
 
   ;; Ensure that anything that should be fixed-pitch in Org files appears that way
-  (set-face-attribute 'org-block nil    :foreground nil :inherit 'fixed-pitch)
+  (set-face-attribute 'org-block nil    :foreground 'unspecified :inherit 'fixed-pitch)
   (set-face-attribute 'org-table nil    :inherit 'fixed-pitch)
   (set-face-attribute 'org-formula nil  :inherit 'fixed-pitch)
   (set-face-attribute 'org-code nil     :inherit '(shadow fixed-pitch))
@@ -2223,7 +2256,7 @@ Claude session naming is inactive")))
 (with-eval-after-load 'project
   (defun project-find-go-module (dir)
     "Find Go module root by locating go.mod file."
-    (when-let ((root (locate-dominating-file dir "go.mod")))
+    (when-let* ((root (locate-dominating-file dir "go.mod")))
       (cons 'go-module root)))
 
   (cl-defmethod project-root ((project (head go-module)))
