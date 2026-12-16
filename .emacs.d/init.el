@@ -1444,6 +1444,11 @@ rather than stacked."
     :custom
     (claude-code-program (expand-file-name "~/.local/bin/claude"))
     (claude-code-startup-delay 0.5)
+    ;; Focus the Claude window whenever a session starts. Upstream leaves focus
+    ;; behind on start, continue and new-instance, but resume always switches
+    ;; (it must, to drive the picker), so the commands disagreed. This also
+    ;; makes C-c C t focus the window when it toggles it open.
+    (claude-code-toggle-auto-select t)
     :config
     (setq claude-code-terminal-backend 'vterm)
 
@@ -2127,6 +2132,77 @@ list and selects an entry nobody chose."
         (add-hook 'claude-code-start-hook #'my/claude-code--sync-names-on-start)
       (warn "claude-code--extract-instance-name-from-buffer-name is missing; \
 Claude session naming is inactive")))
+
+;; Run a Claude Code command in a chosen project without visiting it.
+  (require 'cl-lib)
+  (declare-function claude-code--directory "claude-code")
+  (defvar claude-code-command-map)
+
+  (defun my/claude-code--read-project ()
+    "Prompt for a project root, as `project-switch-project' does."
+    (expand-file-name
+     (if (and (boundp 'project-prompter) project-prompter)
+         (funcall project-prompter)
+       (project-prompt-project-dir))))
+
+  (defun my/claude-code--project-command (key)
+    "Return the command KEY names in `claude-code-command-map', or nil.
+RET stands for `claude-code', so the commonest case needs no thought."
+    (if (member key '([return] [?\r]))
+        #'claude-code
+      (lookup-key claude-code-command-map key)))
+
+  (defun my/claude-code--read-project-command (name)
+    "Read a `claude-code-command-map' key for project NAME; return its command.
+Asks again after a key that names no command, so a stray key costs a
+retry rather than the whole selection.  C-g quits.
+
+Messages are inhibited while waiting: every Claude session that finishes
+a turn posts a \"Claude Ready\" notice, which would otherwise replace
+the prompt and leave you facing a silent Emacs that is waiting for a key.
+They are still logged to *Messages*."
+    (let ((inhibit-message t)
+          (note "")
+          (cmd nil))
+      (while (not (commandp cmd))
+        (let ((key (read-key-sequence-vector
+                    (format "%sClaude in %s -- command key (RET/c C R i b a): "
+                            note name))))
+          (when (equal key [?\C-g]) (keyboard-quit))
+          (setq cmd (my/claude-code--project-command key))
+          (unless (commandp cmd)
+            (setq note (format "[%s is not a Claude command] "
+                               (key-description key))))))
+      cmd))
+
+  (defun my/claude-code-call-in-directory (dir cmd)
+    "Call CMD interactively as though invoked from a buffer in DIR.
+DIR becomes the session directory for every `claude-code.el' command,
+and `default-directory' for anything else that consults it."
+    (let ((dir (file-name-as-directory (expand-file-name dir))))
+      (cl-letf (((symbol-function 'claude-code--directory) (lambda () dir)))
+        (let ((default-directory dir))
+          (call-interactively cmd)))))
+
+  (defun my/claude-code-in-project (dir)
+    "Prompt for a project, then run a Claude Code command in it.
+After choosing, press the `claude-code-command-map' key for the command:
+RET or c to start, C to continue, R to resume, i for a new instance,
+b for the project's Claude buffer, a to choose an account first.  A
+prefix argument passes through to that command."
+    (interactive (list (my/claude-code--read-project)))
+    (let ((cmd (my/claude-code--read-project-command
+                (file-name-nondirectory (directory-file-name dir)))))
+      (when (eq cmd #'my/claude-code-in-project)
+        (user-error "Already choosing a project"))
+      (my/claude-code-call-in-directory dir cmd)))
+
+  (with-eval-after-load 'claude-code
+    ;; Ours already being there is a reload, not a conflict.
+    (let ((old (lookup-key claude-code-command-map (kbd "P"))))
+      (when (and old (not (eq old #'my/claude-code-in-project)))
+        (warn "Claude start-in-project is shadowing %s on P" old)))
+    (define-key claude-code-command-map (kbd "P") #'my/claude-code-in-project))
 
 ;; Claude Code IDE - Enhanced IDE features for Claude Code
 (use-package claude-code-ide

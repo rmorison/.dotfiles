@@ -20,10 +20,16 @@
   (cfg-test-eval-init-region
    ";; Rename a Claude session and its Emacs buffer together"
    "(kbd \"N\") #'my/claude-code-rename")
+  (cfg-test-eval-init-region
+   ";; Run a Claude Code command in a chosen project without visiting it."
+   "(kbd \"P\") #'my/claude-code-in-project))")
   ;; Ours landed where intended.
   (should (eq (lookup-key claude-code-command-map (kbd "a")) #'my/claude-code-with-account))
   (should (eq (lookup-key claude-code-command-map (kbd "A")) #'my/claude-account-show))
   (should (eq (lookup-key claude-code-command-map (kbd "N")) #'my/claude-code-rename))
+  (should (eq (lookup-key claude-code-command-map (kbd "P")) #'my/claude-code-in-project))
+  ;; `p' is upstream's yank-media; `P' must not have taken it.
+  (should (eq (lookup-key claude-code-command-map (kbd "p")) #'claude-code-yank-media))
   ;; And upstream's neighbours still work. `n' is the one this took out before.
   (should (eq (lookup-key claude-code-command-map (kbd "n")) #'claude-code-send-escape))
   (should (eq (lookup-key claude-code-command-map (kbd "r")) #'claude-code-send-region))

@@ -32,6 +32,7 @@ what found them, and each has a test here named for what it protects.
 | =tangle-tests.el=         | =init.el= matches =Emacs.org=, parens balance, lexical cookie |
 | =claude-account-tests.el= | Per-directory account selection                               |
 | =claude-rename-tests.el=  | Renaming a session and its buffer together                    |
+| =claude-project-tests.el= | Starting Claude in a chosen project without visiting it       |
 | =keymap-tests.el=         | Added bindings do not displace upstream ones                  |
 | =vterm-url-tests.el=      | Wrapped URLs rejoined; copy mode never strips fake newlines   |
 | =claude-acct-tests.sh=    | =bin/claude-acct= token precedence and argument handling      |
