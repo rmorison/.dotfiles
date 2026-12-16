@@ -2337,6 +2337,7 @@ These variables are already set in our configuration, shown here for reference:
 - ~C-c C C~ - Continue the last Claude conversation
 - ~C-c C R~ - Resume a previous Claude conversation
 - ~C-c C d~ - Start Claude in the current directory
+- ~C-c C P~ - Pick a project, then a key above to run there (see Start in a Project)
 - ~C-c C t~ - Toggle Claude window
 - ~C-c C b~ - Switch to the Claude buffer
 - ~C-c C k~ - Kill Claude session
@@ -2350,7 +2351,8 @@ These variables are already set in our configuration, shown here for reference:
 - ~C-c C n~ - Send escape key to Claude (useful for saying "No" when Claude asks for confirmation without switching to the Claude REPL buffer)
 
 *** Usage Notes
-- With a prefix arg, ~claude-code~, ~claude-code-current-directory~, ~claude-code-send-command~ and ~claude-code-send-command-with-context~ will switch to the Claude terminal buffer after sending the command.
+- Every command that starts a session (~c~, ~C~, ~R~, ~i~, ~d~, and the same keys after ~C-c C P~) selects the new Claude window, via ~claude-code-toggle-auto-select~. ~C-c C t~ also focuses the window when it opens it.
+- With a prefix arg, ~claude-code-send-command~ and ~claude-code-send-command-with-context~ will switch to the Claude terminal buffer after sending the command.
 - Use the transient menu with ~C-c C m~ to access all commands.
 - For quick access to Claude slash commands like ~/help~, ~/clear~, or ~/compact~, use ~C-c C /~ to open the slash commands menu.
 
@@ -2364,6 +2366,11 @@ These variables are already set in our configuration, shown here for reference:
     :custom
     (claude-code-program (expand-file-name "~/.local/bin/claude"))
     (claude-code-startup-delay 0.5)
+    ;; Focus the Claude window whenever a session starts. Upstream leaves focus
+    ;; behind on start, continue and new-instance, but resume always switches
+    ;; (it must, to drive the picker), so the commands disagreed. This also
+    ;; makes C-c C t focus the window when it toggles it open.
+    (claude-code-toggle-auto-select t)
     :config
     (setq claude-code-terminal-backend 'vterm)
 
@@ -3317,6 +3324,134 @@ list and selects an entry nobody chose."
         (add-hook 'claude-code-start-hook #'my/claude-code--sync-names-on-start)
       (warn "claude-code--extract-instance-name-from-buffer-name is missing; \
 Claude session naming is inactive")))
+#+end_src
+
+** Start in a Project
+*** Reference
+Every ~claude-code.el~ command acts on the project of the buffer you invoke it
+from, so starting Claude somewhere else used to mean visiting that project
+first — ~C-x p p~, land in a file or Dired buffer, then ~C-c C c~. ~C-c C P~
+does it in one go: pick a project from the known-projects list, then press the
+~C-c C~ key for the command to run there.
+
+| Sequence                    | Effect                                        |
+|-----------------------------+-----------------------------------------------|
+| ~C-c C P~ /project/ ~RET~   | Start a session (same as ~c~)                 |
+| ~C-c C P~ /project/ ~c~     | Start a session                               |
+| ~C-c C P~ /project/ ~C~     | Continue the most recent conversation         |
+| ~C-c C P~ /project/ ~R~     | Resume a previous conversation                |
+| ~C-c C P~ /project/ ~i~     | New named instance                            |
+| ~C-c C P~ /project/ ~b~     | Switch to that project's Claude buffer        |
+| ~C-c C P~ /project/ ~a~ ~c~ | Choose an account, then start (see Accounts)  |
+
+The second key is read from ~claude-code-command-map~, so it is the same key you
+would press after ~C-c C~ inside the project, and any command that works on "the
+current project" works here — buffer, kill, toggle included. Nothing is visited:
+no file or Dired buffer is opened in the chosen project.
+
+A prefix argument passes through to the command, so ~C-u C-c C P~ /project/ ~c~
+starts and switches to the buffer, as ~C-u C-c C c~ would.
+
+*** How it works
+~claude-code.el~ decides where a session runs with ~claude-code--directory~.
+The command overrides that function for the duration of the call, as upstream's
+own ~claude-code-start-in-directory~ does, and binds ~default-directory~ to the
+project root. Anything that asks "which directory is this session for" — buffer
+naming, ~.dir-locals.el~ account lookup — therefore sees the chosen project,
+not the buffer you started from.
+
+That is also why ~a~ should come /after/ the project: ~C-c C P~ /project/ ~a~
+pre-selects the account the chosen project declares. ~C-c C a P~ works too, but
+reads the account before the project is known, so its default comes from the
+buffer you started in.
+
+The project prompt is ~project-prompter~, so it lists the same projects as
+~C-x p p~, including its "choose a dir" entry for one not yet known.
+
+While the command key is awaited, messages are suppressed (still logged to
+~*Messages*~). Every Claude session that finishes a turn posts "Claude Ready:
+Waiting for your response", and in the echo area that replaces the prompt — so
+Emacs looked idle while it was in fact waiting for a key. A key that names no
+command asks again, showing which key was rejected; ~C-g~ quits.
+
+*** Tests
+#+begin_src sh
+  emacs -Q --batch -l .emacs.d/tests/claude-project-tests.el \
+        -f ert-run-tests-batch-and-exit
+#+end_src
+
+*** Code
+#+begin_src emacs-lisp
+  ;; Run a Claude Code command in a chosen project without visiting it.
+  (require 'cl-lib)
+  (declare-function claude-code--directory "claude-code")
+  (defvar claude-code-command-map)
+
+  (defun my/claude-code--read-project ()
+    "Prompt for a project root, as `project-switch-project' does."
+    (expand-file-name
+     (if (and (boundp 'project-prompter) project-prompter)
+         (funcall project-prompter)
+       (project-prompt-project-dir))))
+
+  (defun my/claude-code--project-command (key)
+    "Return the command KEY names in `claude-code-command-map', or nil.
+RET stands for `claude-code', so the commonest case needs no thought."
+    (if (member key '([return] [?\r]))
+        #'claude-code
+      (lookup-key claude-code-command-map key)))
+
+  (defun my/claude-code--read-project-command (name)
+    "Read a `claude-code-command-map' key for project NAME; return its command.
+Asks again after a key that names no command, so a stray key costs a
+retry rather than the whole selection.  C-g quits.
+
+Messages are inhibited while waiting: every Claude session that finishes
+a turn posts a \"Claude Ready\" notice, which would otherwise replace
+the prompt and leave you facing a silent Emacs that is waiting for a key.
+They are still logged to *Messages*."
+    (let ((inhibit-message t)
+          (note "")
+          (cmd nil))
+      (while (not (commandp cmd))
+        (let ((key (read-key-sequence-vector
+                    (format "%sClaude in %s -- command key (RET/c C R i b a): "
+                            note name))))
+          (when (equal key [?\C-g]) (keyboard-quit))
+          (setq cmd (my/claude-code--project-command key))
+          (unless (commandp cmd)
+            (setq note (format "[%s is not a Claude command] "
+                               (key-description key))))))
+      cmd))
+
+  (defun my/claude-code-call-in-directory (dir cmd)
+    "Call CMD interactively as though invoked from a buffer in DIR.
+DIR becomes the session directory for every `claude-code.el' command,
+and `default-directory' for anything else that consults it."
+    (let ((dir (file-name-as-directory (expand-file-name dir))))
+      (cl-letf (((symbol-function 'claude-code--directory) (lambda () dir)))
+        (let ((default-directory dir))
+          (call-interactively cmd)))))
+
+  (defun my/claude-code-in-project (dir)
+    "Prompt for a project, then run a Claude Code command in it.
+After choosing, press the `claude-code-command-map' key for the command:
+RET or c to start, C to continue, R to resume, i for a new instance,
+b for the project's Claude buffer, a to choose an account first.  A
+prefix argument passes through to that command."
+    (interactive (list (my/claude-code--read-project)))
+    (let ((cmd (my/claude-code--read-project-command
+                (file-name-nondirectory (directory-file-name dir)))))
+      (when (eq cmd #'my/claude-code-in-project)
+        (user-error "Already choosing a project"))
+      (my/claude-code-call-in-directory dir cmd)))
+
+  (with-eval-after-load 'claude-code
+    ;; Ours already being there is a reload, not a conflict.
+    (let ((old (lookup-key claude-code-command-map (kbd "P"))))
+      (when (and old (not (eq old #'my/claude-code-in-project)))
+        (warn "Claude start-in-project is shadowing %s on P" old)))
+    (define-key claude-code-command-map (kbd "P") #'my/claude-code-in-project))
 #+end_src
 
 
