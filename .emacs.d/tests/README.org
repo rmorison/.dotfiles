@@ -33,6 +33,7 @@ what found them, and each has a test here named for what it protects.
 | =claude-account-tests.el= | Per-directory account selection                           |
 | =claude-rename-tests.el=  | Renaming a session and its buffer together                |
 | =keymap-tests.el=         | Added bindings do not displace upstream ones              |
+| =frame-tests.el=          | Startup frame count and tiling on a single display        |
 | =claude-acct-tests.sh=    | =bin/claude-acct= token precedence and argument handling   |
 
 * A green run does not mean every test ran

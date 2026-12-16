@@ -136,22 +136,59 @@
 (setq visible-bell t)
 
 ;; Intelligent frame setup based on display configuration
+(defvar my/frame-min-columns 96
+  "Minimum text columns a tiled startup frame must have.")
+
+(defun my/frames-that-fit (width char-width chrome-w max-frames)
+  "Largest frame count, MAX-FRAMES down to 2, that fits across WIDTH pixels.
+Each frame gets WIDTH/N pixels less CHROME-W of borders and fringes, and must
+hold at least `my/frame-min-columns' columns of CHAR-WIDTH pixels.  Returns 1
+when no count above one qualifies."
+  (let ((n max-frames)
+        (fit nil))
+    (while (and (null fit) (> n 1))
+      (if (>= (/ (- (/ width n) chrome-w) char-width) my/frame-min-columns)
+          (setq fit n)
+        (setq n (1- n))))
+    (or fit 1)))
+
+(defun my/tile-frames (work n)
+  "Tile N frames evenly across WORK, a `workarea' or `geometry' cell.
+The selected frame becomes the leftmost; the others are created."
+  (let* ((x (nth 1 work))
+         (y (nth 2 work))
+         (width (nth 3 work))
+         (height (nth 4 work))
+         (first-frame (selected-frame))
+         (chrome-w (- (frame-outer-width first-frame)
+                      (frame-text-width first-frame)))
+         (chrome-h (- (frame-outer-height first-frame)
+                      (frame-text-height first-frame)))
+         (text-h (- height chrome-h))
+         (frames (list first-frame))
+         (i 0))
+    (dotimes (_ (1- n))
+      (push (make-frame) frames))
+    (dolist (frame (nreverse frames))
+      ;; Each column's edges come from the full width, so the rounding
+      ;; remainder is spread across columns rather than left as a gap.
+      (let ((left (/ (* i width) n))
+            (right (/ (* (1+ i) width) n)))
+        (set-frame-parameter frame 'fullscreen nil)
+        (set-frame-position frame (+ x left) y)
+        (set-frame-size frame (- right left chrome-w) text-h t))
+      (setq i (1+ i)))))
+
 (defvar my/setup-frames-done nil
   "Non-nil if `my/setup-frames' has already run.")
-
-(defvar my/ultrawide-aspect-ratio 2.2
-  "Width/height ratio at or above which a single display gets three frames.
-21:9 panels (e.g. 3440x1440, ~2.39) qualify; 16:9 and 16:10 do not.")
 
 (defun my/setup-frames ()
   "Setup frames intelligently based on display configuration.
 For 2+ monitors: create one frame per monitor — maximize on the smaller
 display, and size the frame on the larger display to match the smaller
 display's dimensions.
-For 1 ultrawide display (aspect >= `my/ultrawide-aspect-ratio'): create
-three side-by-side frames.
-For 1 wide display (>1920px): create two side-by-side frames.
-For 1 standard display (<=1920px): maximize single frame."
+For 1 display: as many equal side-by-side frames as can each hold
+`my/frame-min-columns' columns, up to 3; otherwise one maximized frame."
   (when (and (display-graphic-p) (not my/setup-frames-done))
     (setq my/setup-frames-done t)
     (let* ((monitors (display-monitor-attributes-list))
@@ -197,37 +234,20 @@ For 1 standard display (<=1920px): maximize single frame."
                             (- target-w chrome-w)
                             (- target-h chrome-h) t))))
 
-       ;; Single wide display: side-by-side frames — thirds on an
-       ;; ultrawide (21:9 or wider), halves otherwise
-       ((> (nth 3 (assoc 'geometry (car monitors))) 1920)
+       ;; Single display: as many equal side-by-side frames as fit at
+       ;; `my/frame-min-columns' columns each, up to 3.  One means maximize.
+       (t
         (let* ((work (or (assoc 'workarea (car monitors))
                          (assoc 'geometry (car monitors))))
-               (monitor-x (nth 1 work))
-               (monitor-y (nth 2 work))
-               (monitor-width (nth 3 work))
-               (monitor-height (nth 4 work))
-               (geom (assoc 'geometry (car monitors)))
-               (columns (if (>= (/ (float (nth 3 geom)) (nth 4 geom))
-                                my/ultrawide-aspect-ratio)
-                            3 2))
-               (first-frame (selected-frame))
-               (chrome-w (- (frame-outer-width first-frame)
-                            (frame-text-width first-frame)))
-               (chrome-h (- (frame-outer-height first-frame)
-                            (frame-text-height first-frame)))
-               (frame-height (- monitor-height chrome-h)))
-          (set-frame-parameter first-frame 'fullscreen nil)
-          (dotimes (i columns)
-            ;; Compute each column's edges from the total width so the
-            ;; rounding remainder is spread out rather than left as a gap.
-            (let ((frame (if (= i 0) first-frame (make-frame)))
-                  (left (/ (* i monitor-width) columns))
-                  (right (/ (* (1+ i) monitor-width) columns)))
-              (set-frame-position frame (+ monitor-x left) monitor-y)
-              (set-frame-size frame (- right left chrome-w) frame-height t)))))
-
-       ;; Single standard display: maximize
-       (t (set-frame-parameter nil 'fullscreen 'maximized))))))
+               (frame (selected-frame))
+               (n (my/frames-that-fit
+                   (nth 3 work)
+                   (frame-char-width frame)
+                   (- (frame-outer-width frame) (frame-text-width frame))
+                   3)))
+          (if (= n 1)
+              (set-frame-parameter frame 'fullscreen 'maximized)
+            (my/tile-frames work n))))))))
 
 ;; Apply frame setup after initialization
 (add-hook 'after-init-hook #'my/setup-frames)
